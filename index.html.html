@@ -1,0 +1,2033 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Quản Lý Lịch Thuê Máy</title>
+
+  <!-- Cấu hình PWA & Ghim vào màn hình chính iPhone (iOS Safari) -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Lịch Thuê & Chụp" />
+  <meta name="theme-color" content="#FAF6EE" />
+
+  <!-- Icon App cho iPhone khi ghim ra màn hình chính -->
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='bg' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%23FFFDF9'/%3E%3Cstop offset='100%25' stop-color='%23F3E4C6'/%3E%3C/linearGradient%3E%3ClinearGradient id='gold' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%238A6224'/%3E%3Cstop offset='50%25' stop-color='%23C59B5F'/%3E%3Cstop offset='100%25' stop-color='%239E7538'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='112' fill='url(%23bg)'/%3E%3Crect x='24' y='24' width='464' height='464' rx='92' fill='none' stroke='url(%23gold)' stroke-width='10' stroke-opacity='0.35'/%3E%3Cg fill='none' stroke='url(%23gold)' stroke-width='24' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M120 185h42l26-34h136l26 34h42a32 32 0 0 1 32 32v144a32 32 0 0 1-32 32H120a32 32 0 0 1-32-32V217a32 32 0 0 1 32-32z'/%3E%3Ccircle cx='256' cy='282' r='58'/%3E%3C/g%3E%3Cpath d='M396 112l8 24 24 8-24 8-8 24-8-24-24-8 24-8z' fill='%23C59B5F'/%3E%3C/svg%3E" />
+
+  <!-- Font chữ Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- React & Babel Standalone để chạy trực tiếp 1 file HTML trên mọi hosting -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Firebase SDK (Auth & Firestore) để đồng bộ thời gian thực giữa Máy tính & iPhone -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    window.__FB_MODULES__ = {
+      initializeApp,
+      getAuth,
+      signInAnonymously,
+      signInWithCustomToken,
+      getFirestore,
+      doc,
+      setDoc,
+      deleteDoc,
+      onSnapshot,
+      collection
+    };
+    window.dispatchEvent(new Event('fb-ready'));
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F7F8FC;
+      -webkit-tap-highlight-color: transparent;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    /* Tối ưu thanh cuộn mượt trên mobile */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #DFC99B;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // Component hiển thị icon Lucide gọn nhẹ cho bản HTML đơn tệp
+    const Icon = ({ name, className = "w-4 h-4" }) => {
+      const spanRef = useRef(null);
+      useEffect(() => {
+        if (spanRef.current && window.lucide) {
+          spanRef.current.innerHTML = `<i data-lucide="${name}" class="${className}"></i>`;
+          window.lucide.createIcons({ root: spanRef.current });
+        }
+      }, [name, className]);
+      return <span ref={spanRef} className="inline-flex items-center justify-center shrink-0" />;
+    };
+
+    // ==========================================
+    // 1. CẤU HÌNH DỮ LIỆU & HẰNG SỐ NỘI BỘ
+    // ==========================================
+    // Khóa lưu đệm cục bộ & di chuyển dữ liệu cũ lên đám mây
+    const STORAGE_KEY = 'aura_internal_rental_schedule_v2';
+    const MIGRATED_FLAG_KEY = 'aura_cloud_migrated_v1';
+    const PIN_STORAGE_KEY = 'aura_app_pin_code_v1';
+    const PIN_SESSION_KEY = 'aura_app_unlocked_session_v1';
+    const DEFAULT_PIN = '1234';
+
+    // Cấu hình Firebase đồng bộ thời gian thực giữa Máy tính & iPhone
+    const USER_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyC62h2h9ZkbJyAejy95i5w8nbNA6geQOWs",
+      authDomain: "quan-ly-lich-thue.firebaseapp.com",
+      projectId: "quan-ly-lich-thue",
+      storageBucket: "quan-ly-lich-thue.firebasestorage.app",
+      messagingSenderId: "1073197213659",
+      appId: "1:1073197213659:web:c3d4e86279932245a2a9fe",
+      measurementId: "G-TP4CENTY4J"
+    };
+
+    const POPULAR_CAMERAS = [
+      { id: 'x100vi', name: 'Fujifilm X100VI' },
+      { id: 'r50', name: 'Canon EOS R50 (Kèm Kit)' },
+      { id: 'm10', name: 'Canon EOS M10' },
+      { id: 'ixy650', name: 'Canon ixy650' }
+    ];
+
+    const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+    const MINUTES_STEP = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
+    const DAYS_31 = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0'));
+    const MONTHS_12 = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
+    const YEARS_LIST = ['2025', '2026', '2027', '2028', '2029', '2030'];
+
+    // Chuyển đổi chuỗi YYYY-MM-DDTHH:mm sang dd / mm / yyyy và HH : mm
+    const splitDateTime24 = (dtStr) => {
+      if (!dtStr || !dtStr.includes('T')) {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return {
+          day: pad(now.getDate()),
+          month: pad(now.getMonth() + 1),
+          year: String(now.getFullYear()),
+          hour: pad(now.getHours()),
+          minute: '00'
+        };
+      }
+      const [datePart, timePart] = dtStr.split('T');
+      const [y, m, d] = datePart.split('-');
+      const [hh, mm] = (timePart || '09:00').split(':');
+      return {
+        day: (d || '01').padStart(2, '0'),
+        month: (m || '01').padStart(2, '0'),
+        year: y || '2026',
+        hour: (hh || '09').padStart(2, '0'),
+        minute: (mm || '00').padStart(2, '0')
+      };
+    };
+
+    // Chuyển từ dd + mm + yyyy + HH + mm sang chuẩn ISO YYYY-MM-DDTHH:mm (tự chuẩn hóa ngày cuối tháng)
+    const buildIsoDateTimeFromParts = (day, month, year, hour, minute) => {
+      const yNum = parseInt(year, 10) || 2026;
+      const mNum = Math.min(12, Math.max(1, parseInt(month, 10) || 1));
+      const maxDaysInMonth = new Date(yNum, mNum, 0).getDate();
+      const dNum = Math.min(maxDaysInMonth, Math.max(1, parseInt(day, 10) || 1));
+      return `${String(yNum).padStart(4, '0')}-${String(mNum).padStart(2, '0')}-${String(dNum).padStart(2, '0')}T${String(hour || '00').padStart(2, '0')}:${String(minute || '00').padStart(2, '0')}`;
+    };
+
+    // Định dạng hiển thị kiểu ghi chú: 13/12(9h) hoặc 15/12(15h30)
+    const formatNoteShortDate = (dtStr) => {
+      if (!dtStr) return '';
+      const d = new Date(dtStr);
+      if (isNaN(d.getTime())) return dtStr;
+      const day = d.getDate();
+      const month = d.getMonth() + 1;
+      const hrs = d.getHours();
+      const mins = d.getMinutes();
+      const timeStr = mins === 0 ? `${hrs}h` : `${hrs}h${String(mins).padStart(2, '0')}`;
+      return `${day}/${month}(${timeStr})`;
+    };
+
+    // Định dạng hiển thị đầy đủ dd/mm/yyyy • HH:mm (24h)
+    const formatDisplayDateTime = (dtStr) => {
+      if (!dtStr) return 'Chưa rõ';
+      const d = new Date(dtStr);
+      if (isNaN(d.getTime())) return dtStr;
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} • ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    // Tên ngắn gọn của máy để hiển thị trong dòng checklist
+    const getShortCamTag = (camName) => {
+      if (!camName) return '';
+      const lower = camName.toLowerCase();
+      if (lower.includes('x100vi')) return 'fuji';
+      if (lower.includes('r50')) return 'r50';
+      if (lower.includes('m10')) return 'm10';
+      if (lower.includes('ixy')) return 'ixy';
+      return camName;
+    };
+
+    // Dữ liệu mẫu chỉ chạy khi máy chưa có bất kỳ đơn nào
+    const getSampleBookings = () => {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const formatDT = (date) =>
+        `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+      const todayMorning = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0);
+      const todayNight = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 21, 0);
+      const tomorrowAfternoon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 15, 30);
+      const next2Days = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2, 19, 0);
+
+      return [
+        {
+          id: 'ord-101',
+          bookingType: 'rental',
+          customerName: 'Khánh Đan',
+          phone: '0908123456',
+          cameraName: 'Canon EOS R50 (Kèm Kit)',
+          collectAmount: 250000,
+          pickupDateTime: formatDT(todayMorning),
+          days: 1,
+          returnDateTime: formatDT(todayNight),
+          shippingFee: 0,
+          totalPrice: 250000,
+          deliveryMethod: 'pickup',
+          address: '',
+          depositStatus: 'Đã cọc 500k + CCCD',
+          notes: 'Kèm đầu đọc thẻ iPhone + 1 pin dự phòng.',
+          status: 'renting',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'ord-105',
+          bookingType: 'shoot',
+          customerName: 'Trúc',
+          phone: '0919222333',
+          cameraName: 'Chụp ngoại cảnh',
+          collectAmount: 600000,
+          pickupDateTime: formatDT(tomorrowAfternoon),
+          days: 1,
+          returnDateTime: '',
+          shippingFee: 0,
+          totalPrice: 600000,
+          deliveryMethod: 'pickup',
+          address: 'Plaza Quận 1, TP.HCM',
+          depositStatus: 'Đã cọc 200k giữ lịch',
+          notes: 'Chụp concept nàng thơ, gửi toàn bộ file gốc.',
+          status: 'pending',
+          createdAt: new Date().toISOString()
+        },
+        {
+          id: 'ord-102',
+          bookingType: 'rental',
+          customerName: 'Thu Hồng',
+          phone: '0933987654',
+          cameraName: 'Canon ixy650',
+          collectAmount: 130000,
+          pickupDateTime: formatDT(todayNight),
+          days: 2,
+          returnDateTime: formatDT(next2Days),
+          shippingFee: 30000,
+          totalPrice: 160000,
+          deliveryMethod: 'delivery',
+          address: '214 Nguyễn Trãi, Quận 1, TP.HCM',
+          depositStatus: 'Thu tiền mặt khi giao',
+          notes: 'Nhớ kiểm tra thẻ nhớ trước khi đi giao.',
+          status: 'pending',
+          createdAt: new Date().toISOString()
+        }
+      ];
+    };
+
+    const formatVND = (amount) => Number(amount || 0).toLocaleString('vi-VN') + ' đ';
+
+    const computeReturnDateTime = (pickupStr, daysCount) => {
+      if (!pickupStr) return '';
+      const d = new Date(pickupStr);
+      if (isNaN(d.getTime())) return '';
+      d.setDate(d.getDate() + Math.max(1, Number(daysCount) || 1));
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    const getDefaultPickupDateTime = () => {
+      const d = new Date();
+      d.setHours(d.getHours() + 1, 0, 0, 0);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;
+    };
+
+    // Component chọn Ngày (01-31) / Tháng (01-12) / Năm (yyyy) + Giờ 24h (00-23h : 00-55p)
+    const DateTime24Input = ({ value, onChange, accent = false }) => {
+      const { day, month, year, hour, minute } = splitDateTime24(value);
+
+      const updatePart = (nextDay, nextMonth, nextYear, nextHour, nextMinute) => {
+        const iso = buildIsoDateTimeFromParts(nextDay, nextMonth, nextYear, nextHour, nextMinute);
+        if (iso) onChange(iso);
+      };
+
+      const borderClass = accent ? 'border-[#C59B5F] bg-white' : 'border-[#DFC99B] bg-white';
+
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Khung chọn 31 ngày theo thứ tự dd / mm / yyyy */}
+          <div className={`flex items-center rounded-xl border ${borderClass} px-2 py-1.5`}>
+            <select
+              aria-label="Ngày"
+              value={day}
+              onChange={(e) => updatePart(e.target.value, month, year, hour, minute)}
+              className="bg-transparent text-xs sm:text-sm font-extrabold text-[#1E293B] outline-none cursor-pointer"
+            >
+              {DAYS_31.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs font-bold text-slate-400 mx-0.5">/</span>
+            <select
+              aria-label="Tháng"
+              value={month}
+              onChange={(e) => updatePart(day, e.target.value, year, hour, minute)}
+              className="bg-transparent text-xs sm:text-sm font-extrabold text-[#1E293B] outline-none cursor-pointer"
+            >
+              {MONTHS_12.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs font-bold text-slate-400 mx-0.5">/</span>
+            <select
+              aria-label="Năm"
+              value={year}
+              onChange={(e) => updatePart(day, month, e.target.value, hour, minute)}
+              className="bg-transparent text-xs sm:text-sm font-extrabold text-[#1E293B] outline-none cursor-pointer"
+            >
+              {YEARS_LIST.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Khung chọn Giờ 24h : Phút */}
+          <div className={`flex items-center rounded-xl border ${borderClass} px-2 py-1.5`}>
+            <select
+              aria-label="Giờ"
+              value={hour}
+              onChange={(e) => updatePart(day, month, year, e.target.value, minute)}
+              className="bg-transparent text-xs sm:text-sm font-extrabold text-[#1E293B] outline-none cursor-pointer"
+            >
+              {HOURS_24.map((h) => (
+                <option key={h} value={h}>
+                  {h}h
+                </option>
+              ))}
+            </select>
+            <span className="text-xs font-bold text-slate-400 mx-0.5">:</span>
+            <select
+              aria-label="Phút"
+              value={minute}
+              onChange={(e) => updatePart(day, month, year, hour, e.target.value)}
+              className="bg-transparent text-xs sm:text-sm font-extrabold text-[#1E293B] outline-none cursor-pointer"
+            >
+              {MINUTES_STEP.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      );
+    };
+
+    function App() {
+      const [bookings, setBookings] = useState(() => {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) return parsed;
+          }
+        } catch (e) {}
+        return [];
+      });
+
+      // Trạng thái đồng bộ đám mây (Máy tính <-> iPhone)
+      const [syncStatus, setSyncStatus] = useState('connecting'); // 'connecting' | 'synced' | 'offline'
+      const cloudRef = useRef(null);
+
+      // Bảo mật mã PIN 4 số (mặc định 1234, hỗ trợ đổi mã PIN và đồng bộ đám mây)
+      const [savedPin, setSavedPin] = useState(() => {
+        try {
+          return localStorage.getItem(PIN_STORAGE_KEY) || DEFAULT_PIN;
+        } catch (e) {
+          return DEFAULT_PIN;
+        }
+      });
+      const [isUnlocked, setIsUnlocked] = useState(() => {
+        try {
+          return sessionStorage.getItem(PIN_SESSION_KEY) === 'true';
+        } catch (e) {
+          return false;
+        }
+      });
+      const [pinInput, setPinInput] = useState('');
+      const [pinError, setPinError] = useState('');
+      const [isChangePinOpen, setIsChangePinOpen] = useState(false);
+      const [oldPinInput, setOldPinInput] = useState('');
+      const [newPinInput, setNewPinInput] = useState('');
+
+      // Khởi tạo kết nối đám mây & lắng nghe thay đổi thời gian thực
+      useEffect(() => {
+        let unsubscribe = null;
+        let unsubscribePin = null;
+        let isMounted = true;
+
+        const initCloudSync = async () => {
+          const fb = window.__FB_MODULES__;
+          const rawConfig = typeof __firebase_config !== 'undefined' ? __firebase_config : USER_FIREBASE_CONFIG;
+          if (!fb || !rawConfig) {
+            if (isMounted) {
+              setSyncStatus('offline');
+              setBookings((prev) => (prev.length > 0 ? prev : getSampleBookings()));
+            }
+            return;
+          }
+
+          try {
+            const firebaseConfig = typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig;
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'quan-ly-lich-thue';
+            const app = fb.initializeApp(firebaseConfig);
+            const auth = fb.getAuth(app);
+            const db = fb.getFirestore(app);
+
+            // Xác thực trước khi truy vấn Firestore
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+              await fb.signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+              await fb.signInAnonymously(auth);
+            }
+
+            if (!auth.currentUser) {
+              if (isMounted) setSyncStatus('offline');
+              return;
+            }
+
+            // Dùng đường dẫn dữ liệu dùng chung để Máy tính & iPhone nhìn thấy cùng một sổ lịch
+            const colRef = fb.collection(db, 'artifacts', appId, 'public', 'data', 'aura_bookings');
+            const pinDocRef = fb.doc(db, 'artifacts', appId, 'public', 'data', 'aura_settings', 'security_pin');
+            cloudRef.current = { db, fb, appId, colRef, pinDocRef };
+
+            // Đồng bộ mã PIN giữa Máy tính và iPhone
+            unsubscribePin = fb.onSnapshot(
+              pinDocRef,
+              (docSnap) => {
+                if (!isMounted) return;
+                if (docSnap.exists() && docSnap.data().pin) {
+                  const cloudPin = String(docSnap.data().pin);
+                  setSavedPin(cloudPin);
+                  try {
+                    localStorage.setItem(PIN_STORAGE_KEY, cloudPin);
+                  } catch (e) {}
+                }
+              },
+              () => {}
+            );
+
+            // Di chuyển các đơn cũ đang lưu trên máy này lên đám mây (chỉ chạy 1 lần)
+            const alreadyMigrated = localStorage.getItem(MIGRATED_FLAG_KEY);
+            if (!alreadyMigrated) {
+              try {
+                const localRaw = localStorage.getItem(STORAGE_KEY);
+                const localList = localRaw ? JSON.parse(localRaw) : [];
+                if (Array.isArray(localList) && localList.length > 0) {
+                  for (const item of localList) {
+                    if (item && item.id) {
+                      const docRef = fb.doc(db, 'artifacts', appId, 'public', 'data', 'aura_bookings', item.id);
+                      await fb.setDoc(docRef, item, { merge: true });
+                    }
+                  }
+                }
+                localStorage.setItem(MIGRATED_FLAG_KEY, 'true');
+              } catch (migErr) {}
+            }
+
+            // Lắng nghe dữ liệu thời gian thực từ đám mây
+            unsubscribe = fb.onSnapshot(
+              colRef,
+              (snapshot) => {
+                if (!isMounted) return;
+                const list = [];
+                snapshot.forEach((docSnap) => {
+                  list.push({ id: docSnap.id, ...docSnap.data() });
+                });
+                setBookings(list);
+                setSyncStatus('synced');
+                try {
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+                } catch (e) {}
+              },
+              () => {
+                if (isMounted) setSyncStatus('offline');
+              }
+            );
+          } catch (err) {
+            if (isMounted) setSyncStatus('offline');
+          }
+        };
+
+        if (window.__FB_MODULES__) {
+          initCloudSync();
+        } else {
+          window.addEventListener('fb-ready', initCloudSync, { once: true });
+        }
+
+        return () => {
+          isMounted = false;
+          if (unsubscribe) unsubscribe();
+          if (unsubscribePin) unsubscribePin();
+        };
+      }, []);
+
+      // Xử lý nhập phím số mở khóa PIN
+      const handlePinDigitPress = (digit) => {
+        if (pinInput.length >= 4) return;
+        const nextVal = pinInput + digit;
+        setPinInput(nextVal);
+        setPinError('');
+
+        if (nextVal.length === 4) {
+          if (nextVal === savedPin) {
+            setIsUnlocked(true);
+            setPinInput('');
+            try {
+              sessionStorage.setItem(PIN_SESSION_KEY, 'true');
+            } catch (e) {}
+          } else {
+            setPinError('Sai mã PIN, vui lòng thử lại!');
+            setTimeout(() => setPinInput(''), 350);
+          }
+        }
+      };
+
+      const handleLockApp = () => {
+        setIsUnlocked(false);
+        setPinInput('');
+        setPinError('');
+        try {
+          sessionStorage.removeItem(PIN_SESSION_KEY);
+        } catch (e) {}
+      };
+
+      const handleSaveNewPin = async (e) => {
+        e.preventDefault();
+        if (oldPinInput !== savedPin) {
+          showToast('Mã PIN hiện tại chưa đúng!');
+          return;
+        }
+        if (!/^\d{4}$/.test(newPinInput)) {
+          showToast('Mã PIN mới phải gồm đúng 4 chữ số!');
+          return;
+        }
+        setSavedPin(newPinInput);
+        try {
+          localStorage.setItem(PIN_STORAGE_KEY, newPinInput);
+        } catch (err) {}
+
+        if (cloudRef.current && cloudRef.current.pinDocRef) {
+          try {
+            await cloudRef.current.fb.setDoc(cloudRef.current.pinDocRef, { pin: newPinInput });
+          } catch (err) {}
+        }
+
+        setOldPinInput('');
+        setNewPinInput('');
+        setIsChangePinOpen(false);
+        showToast('Đã đổi mã PIN & đồng bộ cho cả 2 máy!');
+      };
+
+      // Hàm ghi/xóa đồng bộ lên đám mây + cập nhật tức thì trên giao diện
+      const upsertBookingCloud = async (bookingObj) => {
+        setBookings((prev) => {
+          const exists = prev.some((item) => item.id === bookingObj.id);
+          const next = exists
+            ? prev.map((item) => (item.id === bookingObj.id ? bookingObj : item))
+            : [bookingObj, ...prev];
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          } catch (e) {}
+          return next;
+        });
+
+        if (cloudRef.current) {
+          const { db, fb, appId } = cloudRef.current;
+          try {
+            const docRef = fb.doc(db, 'artifacts', appId, 'public', 'data', 'aura_bookings', bookingObj.id);
+            await fb.setDoc(docRef, bookingObj);
+          } catch (e) {}
+        }
+      };
+
+      const removeBookingCloud = async (id) => {
+        setBookings((prev) => {
+          const next = prev.filter((item) => item.id !== id);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          } catch (e) {}
+          return next;
+        });
+
+        if (cloudRef.current) {
+          const { db, fb, appId } = cloudRef.current;
+          try {
+            const docRef = fb.doc(db, 'artifacts', appId, 'public', 'data', 'aura_bookings', id);
+            await fb.deleteDoc(docRef);
+          } catch (e) {}
+        }
+      };
+
+      const [searchQuery, setSearchQuery] = useState('');
+      const [viewFilter, setViewFilter] = useState('upcoming'); // 'upcoming' | 'all' | 'done'
+      const [selectedDateKey, setSelectedDateKey] = useState('all'); // 'all' hoặc 'YYYY-MM-DD'
+
+      // Modal xem chi tiết đơn khi bấm vào 1 dòng ghi chú
+      const [detailBookingId, setDetailBookingId] = useState(null);
+
+      // Modal hướng dẫn ghim iPhone
+      const [showPinGuide, setShowPinGuide] = useState(false);
+
+      // Modal Tạo / Sửa Lịch
+      const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+      const [editingId, setEditingId] = useState(null);
+
+      const [bookingType, setBookingType] = useState('rental');
+      const [customerName, setCustomerName] = useState('');
+      const [phone, setPhone] = useState('');
+      const [selectedCamera, setSelectedCamera] = useState(POPULAR_CAMERAS[0].name);
+      const [shootPackage, setShootPackage] = useState('');
+      const [collectAmount, setCollectAmount] = useState('');
+      const [pickupDateTime, setPickupDateTime] = useState(getDefaultPickupDateTime());
+      const [days, setDays] = useState(1);
+      const [returnDateTime, setReturnDateTime] = useState(() =>
+        computeReturnDateTime(getDefaultPickupDateTime(), 1)
+      );
+      const [deliveryMethod, setDeliveryMethod] = useState('pickup');
+      const [address, setAddress] = useState('');
+      const [shippingFee, setShippingFee] = useState('');
+      const [depositStatus, setDepositStatus] = useState('');
+      const [notes, setNotes] = useState('');
+      const [status, setStatus] = useState('pending');
+
+      const [toast, setToast] = useState(null);
+      const [copiedId, setCopiedId] = useState(null);
+      const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+
+      const showToast = (message) => {
+        setToast(message);
+        setTimeout(() => setToast(null), 2600);
+      };
+
+      const handlePickupDateTimeChange = (newPickup) => {
+        setPickupDateTime(newPickup);
+        const computed = computeReturnDateTime(newPickup, days);
+        if (computed) setReturnDateTime(computed);
+      };
+
+      const handleDaysChange = (newDaysVal) => {
+        const validDays = Math.max(1, Number(newDaysVal) || 1);
+        setDays(validDays);
+        const computed = computeReturnDateTime(pickupDateTime, validDays);
+        if (computed) setReturnDateTime(computed);
+      };
+
+      // Tổng tiền cần thu khi giao (Số tiền cần thu + phí ship nếu giao tận nơi)
+      const totalCollectWhenDeliver = useMemo(() => {
+        const base = Number(collectAmount) || 0;
+        const ship = bookingType === 'rental' && deliveryMethod === 'delivery' ? Number(shippingFee) || 0 : 0;
+        return base + ship;
+      }, [bookingType, collectAmount, deliveryMethod, shippingFee]);
+
+      const openCreateModal = (defaultType = 'rental') => {
+        setEditingId(null);
+        setBookingType(defaultType);
+        setCustomerName('');
+        setPhone('');
+        setSelectedCamera(POPULAR_CAMERAS[0].name);
+        setShootPackage('');
+        setCollectAmount('');
+        const defaultPickup = getDefaultPickupDateTime();
+        setPickupDateTime(defaultPickup);
+        setDays(1);
+        setReturnDateTime(computeReturnDateTime(defaultPickup, 1));
+        setDeliveryMethod('pickup');
+        setAddress('');
+        setShippingFee('');
+        setDepositStatus('');
+        setNotes('');
+        setStatus('pending');
+        setIsFormModalOpen(true);
+      };
+
+      const openEditModal = (item) => {
+        const type = item.bookingType || 'rental';
+        setDetailBookingId(null);
+        setEditingId(item.id);
+        setBookingType(type);
+        setCustomerName(item.customerName || '');
+        setPhone(item.phone || '');
+        if (type === 'shoot') {
+          setShootPackage(item.cameraName || '');
+        } else {
+          const matchedCam = POPULAR_CAMERAS.find((c) => c.name === item.cameraName);
+          setSelectedCamera(matchedCam ? matchedCam.name : item.cameraName || POPULAR_CAMERAS[0].name);
+        }
+
+        // Tương thích cả dữ liệu cũ (totalPrice / pricePerDay) và dữ liệu mới (collectAmount)
+        const existingCollect =
+          item.collectAmount !== undefined
+            ? item.collectAmount
+            : Math.max(0, (Number(item.totalPrice) || 0) - (Number(item.shippingFee) || 0));
+        setCollectAmount(existingCollect ? String(existingCollect) : '');
+
+        const initPickup = item.pickupDateTime || getDefaultPickupDateTime();
+        const initDays = item.days || 1;
+        setPickupDateTime(initPickup);
+        setDays(initDays);
+        setReturnDateTime(item.returnDateTime || computeReturnDateTime(initPickup, initDays));
+        setDeliveryMethod(item.deliveryMethod || 'pickup');
+        setAddress(item.address || '');
+        setShippingFee(item.shippingFee ? String(item.shippingFee) : '');
+        setDepositStatus(item.depositStatus || '');
+        setNotes(item.notes || '');
+        setStatus(item.status || 'pending');
+        setIsFormModalOpen(true);
+      };
+
+      const handleSaveBooking = (e) => {
+        e.preventDefault();
+        if (!customerName.trim() || !phone.trim()) {
+          showToast('Vui lòng nhập Tên khách và Số điện thoại!');
+          return;
+        }
+        if (bookingType === 'rental' && deliveryMethod === 'delivery' && !address.trim()) {
+          showToast('Vui lòng nhập địa chỉ giao tận nơi!');
+          return;
+        }
+        if (bookingType === 'shoot' && !address.trim()) {
+          showToast('Vui lòng nhập địa điểm hẹn chụp!');
+          return;
+        }
+
+        const baseAmt = Number(collectAmount) || 0;
+        const shipAmt = bookingType === 'rental' && deliveryMethod === 'delivery' ? Number(shippingFee) || 0 : 0;
+
+        const payload = {
+          bookingType,
+          customerName: customerName.trim(),
+          phone: phone.trim(),
+          cameraName: bookingType === 'shoot' ? (shootPackage.trim() || 'Chụp hình cho khách') : selectedCamera,
+          collectAmount: baseAmt,
+          pricePerDay: baseAmt, // giữ tương thích ngược
+          pickupDateTime,
+          days: bookingType === 'shoot' ? 1 : Math.max(1, Number(days) || 1),
+          returnDateTime: bookingType === 'shoot' ? '' : returnDateTime,
+          shippingFee: shipAmt,
+          totalPrice: baseAmt + shipAmt,
+          deliveryMethod: bookingType === 'shoot' ? 'pickup' : deliveryMethod,
+          address: bookingType === 'shoot' || deliveryMethod === 'delivery' ? address.trim() : '',
+          depositStatus: depositStatus.trim(),
+          notes: notes.trim(),
+          status
+        };
+
+        if (editingId) {
+          const existingItem = bookings.find((item) => item.id === editingId) || {};
+          upsertBookingCloud({ ...existingItem, ...payload, id: editingId });
+          showToast('Đã cập nhật & đồng bộ lịch!');
+        } else {
+          const newOrder = {
+            ...payload,
+            id: 'ord-' + Date.now(),
+            createdAt: new Date().toISOString()
+          };
+          upsertBookingCloud(newOrder);
+          showToast(bookingType === 'shoot' ? 'Đã thêm & đồng bộ lịch chụp!' : 'Đã thêm & đồng bộ lịch thuê!');
+        }
+        setIsFormModalOpen(false);
+      };
+
+      const handleStatusChange = (id, newStatus, isShoot = false) => {
+        const target = bookings.find((item) => item.id === id);
+        if (target) {
+          upsertBookingCloud({ ...target, status: newStatus });
+        }
+        const labels = {
+          pending: isShoot ? 'Chờ đến giờ chụp' : 'Chờ giao máy',
+          renting: isShoot ? 'Đã chụp xong' : 'Đã giao máy cho khách',
+          completed: isShoot ? 'Đã trả ảnh xong' : 'Đã nhận lại máy',
+          cancelled: 'Đã hủy lịch'
+        };
+        showToast(labels[newStatus]);
+      };
+
+      const handleDeleteBooking = (id) => {
+        removeBookingCloud(id);
+        setConfirmDeleteId(null);
+        setDetailBookingId(null);
+        showToast('Đã xóa lịch trên mọi thiết bị.');
+      };
+
+      const handleCopyPhone = (id, phoneNum) => {
+        const textArea = document.createElement('textarea');
+        textArea.value = phoneNum;
+        document.body.appendChild(textArea);
+        textArea.select();
+        try {
+          document.execCommand('copy');
+        } catch (err) {}
+        document.body.removeChild(textArea);
+
+        setCopiedId(id);
+        showToast(`Đã sao chép SĐT: ${phoneNum}`);
+        setTimeout(() => setCopiedId(null), 2000);
+      };
+
+      // ==========================================
+      // TẠO DANH SÁCH CHECKLIST GHI CHÚ THEO MỐC THỜI GIAN
+      // (Mỗi đơn thuê máy có 2 dòng: Giao/Ship máy & Nhận lại máy)
+      // ==========================================
+      const checklistItems = useMemo(() => {
+        const items = [];
+
+        bookings.forEach((b) => {
+          if (b.status === 'cancelled') return;
+          const isShoot = b.bookingType === 'shoot';
+          const isDelivery = !isShoot && b.deliveryMethod === 'delivery';
+          const shortCam = getShortCamTag(b.cameraName);
+
+          if (isShoot) {
+            // 1 dòng lịch chụp
+            const isDone = b.status === 'renting' || b.status === 'completed';
+            items.push({
+              taskId: `${b.id}-shoot`,
+              bookingId: b.id,
+              booking: b,
+              taskType: 'shoot',
+              dateTime: b.pickupDateTime,
+              dateKey: (b.pickupDateTime || '').split('T')[0] || '',
+              isDone,
+              text: `${formatNoteShortDate(b.pickupDateTime)}: chụp ${b.address ? b.address + ' - ' : ''}${b.customerName}`,
+              onToggle: () => handleStatusChange(b.id, isDone ? 'pending' : 'completed', true)
+            });
+          } else {
+            // Dòng 1: Giao / Ship máy cho khách
+            const isDelivered = b.status === 'renting' || b.status === 'completed';
+            const actionLabel = isDelivery ? 'ship máy' : 'giao máy';
+            items.push({
+              taskId: `${b.id}-out`,
+              bookingId: b.id,
+              booking: b,
+              taskType: 'out',
+              dateTime: b.pickupDateTime,
+              dateKey: (b.pickupDateTime || '').split('T')[0] || '',
+              isDone: isDelivered,
+              text: `${formatNoteShortDate(b.pickupDateTime)}: ${actionLabel} - ${b.customerName}${shortCam ? ' ' + shortCam : ''}`,
+              onToggle: () => handleStatusChange(b.id, isDelivered ? 'pending' : 'renting', false)
+            });
+
+            // Dòng 2: Nhận lại máy từ khách
+            if (b.returnDateTime) {
+              const isReturned = b.status === 'completed';
+              items.push({
+                taskId: `${b.id}-in`,
+                bookingId: b.id,
+                booking: b,
+                taskType: 'in',
+                dateTime: b.returnDateTime,
+                dateKey: (b.returnDateTime || '').split('T')[0] || '',
+                isDone: isReturned,
+                text: `${formatNoteShortDate(b.returnDateTime)}: nhận máy - ${b.customerName}${shortCam ? ' ' + shortCam : ''}`,
+                onToggle: () => handleStatusChange(b.id, isReturned ? 'renting' : 'completed', false)
+              });
+            }
+          }
+        });
+
+        // Sắp xếp từ cũ đến mới giống sổ ghi chú theo ngày
+        return items.sort((a, b) => new Date(a.dateTime || 0) - new Date(b.dateTime || 0));
+      }, [bookings]);
+
+      // Danh sách các ngày có lịch để bấm lọc nhanh theo ngày
+      const availableDates = useMemo(() => {
+        const map = new Map();
+        checklistItems.forEach((item) => {
+          if (!item.dateKey) return;
+          if (!map.has(item.dateKey)) {
+            const [y, m, d] = item.dateKey.split('-');
+            map.set(item.dateKey, {
+              key: item.dateKey,
+              label: `${parseInt(d, 10)}/${parseInt(m, 10)}`,
+              pendingCount: 0,
+              totalCount: 0
+            });
+          }
+          const entry = map.get(item.dateKey);
+          entry.totalCount += 1;
+          if (!item.isDone) entry.pendingCount += 1;
+        });
+        return Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+      }, [checklistItems]);
+
+      const visibleChecklist = useMemo(() => {
+        return checklistItems.filter((item) => {
+          if (viewFilter === 'upcoming' && item.isDone) return false;
+          if (viewFilter === 'done' && !item.isDone) return false;
+          if (selectedDateKey !== 'all' && item.dateKey !== selectedDateKey) return false;
+          if (searchQuery.trim()) {
+            const q = searchQuery.toLowerCase().trim();
+            const fullText = `${item.text} ${item.booking.phone} ${item.booking.address} ${item.booking.cameraName}`.toLowerCase();
+            if (!fullText.includes(q)) return false;
+          }
+          return true;
+        });
+      }, [checklistItems, viewFilter, selectedDateKey, searchQuery]);
+
+      const activeDetailBooking = useMemo(
+        () => bookings.find((b) => b.id === detailBookingId) || null,
+        [bookings, detailBookingId]
+      );
+
+      const todayKey = useMemo(() => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      }, []);
+
+      const tomorrowKey = useMemo(() => {
+        const tmr = new Date();
+        tmr.setDate(tmr.getDate() + 1);
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${tmr.getFullYear()}-${pad(tmr.getMonth() + 1)}-${pad(tmr.getDate())}`;
+      }, []);
+
+      // ==========================================
+      // MÀN HÌNH KHÓA MÃ PIN 4 SỐ BẢO VỆ DỮ LIỆU
+      // ==========================================
+      if (!isUnlocked) {
+        return (
+          <div className="min-h-screen bg-[#FAF8F4] text-[#1E293B] flex flex-col items-center justify-center p-4 select-none">
+            <div className="w-full max-w-xs bg-white rounded-3xl border border-[#DFC99B] shadow-xl p-6 text-center space-y-5">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#FFFDF8] to-[#F5E9D0] border border-[#D4AF37]/60 flex items-center justify-center text-[#9E7538]">
+                <Icon name="lock" className="w-6 h-6" />
+              </div>
+
+              <div>
+                <h1 className="text-base font-extrabold tracking-tight text-[#1E293B]">
+                  NHẬP MÃ PIN NỘI BỘ
+                </h1>
+                <p className="text-xs text-[#64748B] mt-1">
+                  Bảo vệ danh sách khách & lịch thuê máy
+                </p>
+              </div>
+
+              {/* 4 chấm hiển thị số PIN đã bấm */}
+              <div className="flex items-center justify-center gap-3 py-1">
+                {[0, 1, 2, 3].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`w-3.5 h-3.5 rounded-full border-2 transition-all ${
+                      idx < pinInput.length
+                        ? 'bg-[#9E7538] border-[#9E7538] scale-110'
+                        : 'border-[#DFC99B] bg-[#FAF6EE]'
+                    }`}
+                  />
+                ))}
+              </div>
+
+              {pinError ? (
+                <div className="text-xs font-bold text-rose-600">{pinError}</div>
+              ) : (
+                <div className="text-[11px] text-slate-400">
+                  Mặc định: <span className="font-bold text-[#8A6224]">1234</span> (có thể đổi bên trong)
+                </div>
+              )}
+
+              {/* Bàn phím số cảm ứng lớn dễ bấm trên iPhone */}
+              <div className="grid grid-cols-3 gap-2.5 pt-1">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                  <button
+                    key={digit}
+                    type="button"
+                    onClick={() => handlePinDigitPress(digit)}
+                    className="h-12 rounded-2xl bg-[#FAF8F4] hover:bg-[#FAF3E3] active:scale-95 border border-[#E8DFC8] text-lg font-extrabold text-[#1E293B] transition-all cursor-pointer"
+                  >
+                    {digit}
+                  </button>
+                ))}
+                <div />
+                <button
+                  type="button"
+                  onClick={() => handlePinDigitPress('0')}
+                  className="h-12 rounded-2xl bg-[#FAF8F4] hover:bg-[#FAF3E3] active:scale-95 border border-[#E8DFC8] text-lg font-extrabold text-[#1E293B] transition-all cursor-pointer"
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPinInput((prev) => prev.slice(0, -1))}
+                  aria-label="Xóa số"
+                  className="h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-600 flex items-center justify-center transition-all cursor-pointer"
+                >
+                  <Icon name="delete" className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="min-h-screen bg-[#FAF8F4] text-[#1E293B] relative overflow-x-hidden selection:bg-[#D4AF37]/20">
+          {/* Toast thông báo */}
+          {toast && (
+            <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#1E293B] text-white text-xs sm:text-sm font-semibold shadow-xl border border-[#D4AF37]/40 whitespace-nowrap">
+              <Icon name="sparkles" className="w-4 h-4 text-[#E6C27A]" />
+              <span>{toast}</span>
+            </div>
+          )}
+
+          {/* HEADER */}
+          <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E8DFC8]">
+            <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FFFDF8] to-[#F5E9D0] border border-[#D4AF37]/50 flex items-center justify-center relative">
+                  <Icon name="camera" className="w-4 h-4 text-[#9E7538]" />
+                </div>
+                <div>
+                  <h1 className="text-sm sm:text-base font-extrabold tracking-tight bg-gradient-to-r from-[#8A6224] via-[#B88B4A] to-[#7A551C] bg-clip-text text-transparent">
+                    LỊCH GIAO NHẬN & CHỤP
+                  </h1>
+                  <div className="flex items-center gap-1.5 text-[11px] text-[#64748B] font-medium">
+                    <span
+                      className={`inline-block w-2 h-2 rounded-full ${
+                        syncStatus === 'synced'
+                          ? 'bg-emerald-500'
+                          : syncStatus === 'connecting'
+                          ? 'bg-amber-400 animate-pulse'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    <span>
+                      {syncStatus === 'synced'
+                        ? 'Đã đồng bộ Máy tính & iPhone'
+                        : syncStatus === 'connecting'
+                        ? 'Đang kết nối đám mây...'
+                        : 'Lưu trên máy này'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsChangePinOpen(true)}
+                  title="Đổi mã PIN"
+                  className="p-2 rounded-xl text-[#8A6224] bg-[#FAF6EE] border border-[#DFC99B] flex items-center justify-center cursor-pointer"
+                >
+                  <Icon name="key-round" className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLockApp}
+                  title="Khóa màn hình"
+                  className="p-2 rounded-xl text-slate-600 bg-slate-100 border border-slate-200 flex items-center justify-center cursor-pointer"
+                >
+                  <Icon name="lock" className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPinGuide(true)}
+                  className="px-2.5 py-2 rounded-xl text-xs font-bold text-[#8A6224] bg-[#FAF6EE] border border-[#DFC99B] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="smartphone" className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Ghim iPhone</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openCreateModal('rental')}
+                  className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-gradient-to-r from-[#A67938] via-[#C59B5F] to-[#9E7538] shadow-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="plus" className="w-4 h-4" />
+                  <span>Tạo Lịch</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* NỘI DUNG CHÍNH: SỔ CHECKLIST GHI CHÚ THEO NGÀY */}
+          <main className="max-w-3xl mx-auto px-4 py-4 space-y-3.5">
+            {/* Thanh tìm kiếm & lọc trạng thái */}
+            <div className="bg-white p-3 rounded-2xl border border-[#E8DFC8] space-y-2.5 shadow-2xs">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Icon name="search" className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm tên khách, máy, địa điểm..."
+                    className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200 focus:bg-white focus:border-[#C59B5F] outline-none text-xs sm:text-sm"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    >
+                      <Icon name="x" className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Chuyển nhanh Sắp tới / Tất cả / Đã xong */}
+                <div className="flex items-center bg-[#FAF6EE] p-1 rounded-xl border border-[#E6D5B8] shrink-0">
+                  {[
+                    { key: 'upcoming', label: 'Chưa xong' },
+                    { key: 'all', label: 'Tất cả' },
+                    { key: 'done', label: 'Đã xong' }
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setViewFilter(tab.key)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+                        viewFilter === tab.key
+                          ? 'bg-[#1E293B] text-white'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Thanh chọn nhanh theo ngày giống bảng ghi chú */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateKey('all')}
+                  className={`px-3 py-1 rounded-full text-xs font-bold border shrink-0 cursor-pointer ${
+                    selectedDateKey === 'all'
+                      ? 'bg-[#8A6224] text-white border-[#8A6224]'
+                      : 'bg-white text-[#64748B] border-slate-200'
+                  }`}
+                >
+                  Tất cả ngày ({checklistItems.length})
+                </button>
+
+                {availableDates.map((dItem) => {
+                  const active = selectedDateKey === dItem.key;
+                  const tagPrefix =
+                    dItem.key === todayKey
+                      ? 'Hôm nay • '
+                      : dItem.key === tomorrowKey
+                      ? 'Ngày mai • '
+                      : '';
+                  return (
+                    <button
+                      key={dItem.key}
+                      type="button"
+                      onClick={() => setSelectedDateKey(dItem.key)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold border shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                        active
+                          ? 'bg-[#1E293B] text-[#F5D799] border-[#1E293B]'
+                          : 'bg-[#FAF6EE]/70 text-[#475569] border-[#E6D5B8]'
+                      }`}
+                    >
+                      <span>{tagPrefix}{dItem.label}</span>
+                      {dItem.pendingCount > 0 && (
+                        <span
+                          className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                            active ? 'bg-[#C59B5F] text-white' : 'bg-white text-[#8A6224]'
+                          }`}
+                        >
+                          {dItem.pendingCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* DANH SÁCH GHI CHÚ CHECKLIST (BẤM VÀO ĐỂ MỞ CHI TIẾT ĐƠN) */}
+            <div className="bg-white rounded-3xl border border-[#E8DFC8] shadow-xs divide-y divide-slate-100 overflow-hidden">
+              {visibleChecklist.length === 0 ? (
+                <div className="p-10 text-center space-y-2.5">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FAF6EE] border border-[#E6D5B8] flex items-center justify-center text-[#9E7538]">
+                    <Icon name="calendar" className="w-6 h-6" />
+                  </div>
+                  <div className="text-sm font-bold text-[#1E293B]">
+                    Không có lịch nào trong mục này
+                  </div>
+                  <p className="text-xs text-[#64748B]">
+                    Bấm <strong>"Tạo Lịch"</strong> ở góc trên để thêm đơn thuê máy hoặc lịch chụp khách mới.
+                  </p>
+                </div>
+              ) : (
+                visibleChecklist.map((item) => {
+                  const isShoot = item.taskType === 'shoot';
+                  const isIn = item.taskType === 'in';
+                  return (
+                    <div
+                      key={item.taskId}
+                      className="flex items-center gap-3 px-4 py-3.5 hover:bg-[#FAF8F4] transition-colors"
+                    >
+                      {/* Nút tick tròn giống Apple Notes */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          item.onToggle();
+                        }}
+                        aria-label="Đánh dấu hoàn thành"
+                        className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                          item.isDone
+                            ? 'bg-[#D4AF37] border-[#D4AF37] text-white'
+                            : 'border-slate-300 hover:border-[#C59B5F] bg-white'
+                        }`}
+                      >
+                        {item.isDone && <Icon name="check" className="w-3.5 h-3.5" />}
+                      </button>
+
+                      {/* Dòng nội dung tóm tắt — Bấm vào để mở bảng chi tiết đơn */}
+                      <button
+                        type="button"
+                        onClick={() => setDetailBookingId(item.bookingId)}
+                        className="flex-1 text-left flex items-center justify-between gap-2 min-w-0 cursor-pointer"
+                      >
+                        <span
+                          className={`text-sm sm:text-[15px] leading-snug truncate ${
+                            item.isDone
+                              ? 'line-through text-slate-400 font-normal'
+                              : 'text-[#1E293B] font-semibold'
+                          }`}
+                        >
+                          {item.text}
+                        </span>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isShoot && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-[#1E293B] text-[#F5D799]">
+                              CHỤP
+                            </span>
+                          )}
+                          {isIn && !item.isDone && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Nhận lại
+                            </span>
+                          )}
+                          <Icon name="chevron-right" className="w-4 h-4 text-slate-300" />
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </main>
+
+          {/* ========================================================= */}
+          {/* MODAL CHI TIẾT ĐƠN KHI BẤM VÀO 1 DÒNG GHI CHÚ             */}
+          {/* ========================================================= */}
+          {activeDetailBooking && (() => {
+            const b = activeDetailBooking;
+            const isShoot = b.bookingType === 'shoot';
+            const isDelivery = !isShoot && b.deliveryMethod === 'delivery';
+
+            return (
+              <div
+                onClick={() => {
+                  setDetailBookingId(null);
+                  setConfirmDeleteId(null);
+                }}
+                className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/50 backdrop-blur-xs"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-[#DFC99B] shadow-2xl overflow-hidden"
+                >
+                  {/* Header chi tiết */}
+                  <div className="px-5 py-4 bg-gradient-to-r from-[#FFFDF9] to-[#FAF3E3] border-b border-[#E6D5B8] flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${
+                          isShoot
+                            ? 'bg-[#1E293B] text-[#F5D799]'
+                            : isDelivery
+                            ? 'bg-gradient-to-r from-[#A67938] to-[#C59B5F] text-white'
+                            : 'bg-white text-[#8A6224] border border-[#DFC99B]'
+                        }`}
+                      >
+                        {isShoot ? 'CHỤP CHO KHÁCH' : isDelivery ? 'ĐI GIAO TẬN NƠI' : 'LẤY TẠI CHỖ'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(b)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#8A6224] bg-white border border-[#DFC99B] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Icon name="edit-3" className="w-3.5 h-3.5" />
+                        <span>Sửa đơn</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailBookingId(null);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <Icon name="x" className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Nội dung chi tiết khách & lịch */}
+                  <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-extrabold text-[#1E293B]">{b.customerName}</h3>
+                        <div className="flex items-center gap-2 mt-1">
+                          <a
+                            href={`tel:${b.phone}`}
+                            className="inline-flex items-center gap-1.5 text-sm font-bold text-[#9E7538] underline"
+                          >
+                            <Icon name="phone" className="w-3.5 h-3.5" />
+                            <span>{b.phone}</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPhone(b.id, b.phone)}
+                            className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-[#475569] cursor-pointer"
+                          >
+                            {copiedId === b.id ? 'Đã chép' : 'Copy SĐT'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <span className="text-[11px] text-[#64748B] block">Cần thu khi giao</span>
+                        <span className="text-lg font-extrabold text-[#8A6224]">
+                          {formatVND(b.totalPrice)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Thông tin máy / gói chụp */}
+                    <div className="p-3 rounded-2xl bg-[#F8FAFC] border border-slate-200/80 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Icon name={isShoot ? 'aperture' : 'camera'} className="w-4 h-4 text-[#B88B4A]" />
+                        <span className="text-sm font-extrabold text-[#1E293B]">{b.cameraName}</span>
+                      </div>
+                      {!isShoot && (
+                        <span className="text-xs font-bold text-[#64748B]">{b.days} ngày</span>
+                      )}
+                    </div>
+
+                    {/* Thời gian giao & nhận */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-2xl bg-[#FAF6EE] border border-[#E6D5B8]">
+                        <span className="text-[11px] font-semibold text-[#8A6224] block">
+                          {isShoot ? 'Giờ hẹn chụp' : isDelivery ? 'Giờ đi giao máy' : 'Giờ khách đến lấy'}
+                        </span>
+                        <span className="text-sm font-extrabold text-[#1E293B] mt-0.5 block">
+                          {formatDisplayDateTime(b.pickupDateTime)}
+                        </span>
+                      </div>
+
+                      {!isShoot && b.returnDateTime && (
+                        <div className="p-3 rounded-2xl bg-[#F8FAFC] border border-slate-200">
+                          <span className="text-[11px] font-semibold text-[#64748B] block">
+                            Giờ nhận lại máy
+                          </span>
+                          <span className="text-sm font-extrabold text-[#1E293B] mt-0.5 block">
+                            {formatDisplayDateTime(b.returnDateTime)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Địa điểm & Google Maps */}
+                    {b.address && (
+                      <div className="p-3 rounded-2xl bg-amber-50/70 border border-[#DFC99B] space-y-1.5 text-xs">
+                        <div className="flex items-start gap-2 font-semibold text-[#1E293B]">
+                          <Icon name="map-pin" className="w-4 h-4 text-[#9E7538] mt-0.5" />
+                          <span>{b.address}</span>
+                        </div>
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.address)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-extrabold text-[#8A6224] underline pl-6"
+                        >
+                          <span>Mở Google Maps chỉ đường</span>
+                          <Icon name="external-link" className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
+
+                    {/* Cọc & Ghi chú */}
+                    {(b.depositStatus || b.notes || b.shippingFee > 0) && (
+                      <div className="space-y-1.5 text-xs text-[#475569] bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                        {b.shippingFee > 0 && (
+                          <div>
+                            <strong>Phí ship:</strong> {formatVND(b.shippingFee)}
+                          </div>
+                        )}
+                        {b.depositStatus && (
+                          <div>
+                            <strong>Cọc / Thanh toán:</strong> {b.depositStatus}
+                          </div>
+                        )}
+                        {b.notes && (
+                          <div>
+                            <strong>Ghi chú:</strong> {b.notes}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Nút cập nhật nhanh trạng thái & Xóa */}
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                      {confirmDeleteId === b.id ? (
+                        <div className="flex items-center gap-2 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200">
+                          <span className="text-xs font-bold text-rose-700">Chắc chắn xóa?</span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBooking(b.id)}
+                            className="text-xs font-extrabold text-rose-700 underline cursor-pointer"
+                          >
+                            Xóa hẳn
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-xs text-slate-500 cursor-pointer"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(b.id)}
+                          className="px-3 py-2 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 cursor-pointer"
+                        >
+                          Xóa lịch này
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-2 ml-auto">
+                        {isShoot ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleStatusChange(
+                                b.id,
+                                b.status === 'completed' ? 'pending' : 'completed',
+                                true
+                              )
+                            }
+                            className="px-4 py-2.5 rounded-xl text-xs font-extrabold text-white bg-[#1E293B] cursor-pointer"
+                          >
+                            {b.status === 'completed' ? 'Mở lại chưa chụp' : 'Xác nhận đã chụp xong'}
+                          </button>
+                        ) : (
+                          <>
+                            {b.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(b.id, 'renting', false)}
+                                className="px-4 py-2.5 rounded-xl text-xs font-extrabold text-white bg-gradient-to-r from-[#A67938] to-[#C59B5F] cursor-pointer"
+                              >
+                                {isDelivery ? 'Đã đi giao máy' : 'Đã xuống đưa máy'}
+                              </button>
+                            )}
+                            {b.status === 'renting' && (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(b.id, 'completed', false)}
+                                className="px-4 py-2.5 rounded-xl text-xs font-extrabold text-white bg-emerald-600 cursor-pointer"
+                              >
+                                Xác nhận đã nhận lại máy
+                              </button>
+                            )}
+                            {b.status === 'completed' && (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(b.id, 'renting', false)}
+                                className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 cursor-pointer"
+                              >
+                                Mở lại đang thuê
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* ========================================================= */}
+          {/* MODAL TẠO / CHỈNH SỬA LỊCH (ĐỊNH DẠNG dd/mm/yyyy & 24H)   */}
+          {/* ========================================================= */}
+          {isFormModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
+              <div className="bg-white w-full max-w-2xl rounded-3xl border border-[#DFC99B] shadow-2xl overflow-hidden my-auto">
+                <div className="px-5 py-3.5 bg-gradient-to-r from-[#FFFDF9] to-[#FAF3E3] border-b border-[#E6D5B8] flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Icon name={bookingType === 'shoot' ? 'aperture' : 'camera'} className="w-5 h-5 text-[#9E7538]" />
+                    <h2 className="text-sm sm:text-base font-extrabold text-[#1E293B]">
+                      {editingId
+                        ? bookingType === 'shoot'
+                          ? 'Chỉnh Sửa Lịch Chụp Khách'
+                          : 'Chỉnh Sửa Lịch Thuê Máy'
+                        : 'Tạo Lịch Mới'}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsFormModalOpen(false)}
+                    className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <Icon name="x" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveBooking} className="p-4 sm:p-5 space-y-3.5 max-h-[85vh] overflow-y-auto">
+                  {/* Chọn Loại Lịch */}
+                  <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#FAF6EE] border border-[#E6D5B8]">
+                    <button
+                      type="button"
+                      onClick={() => setBookingType('rental')}
+                      className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                        bookingType === 'rental'
+                          ? 'bg-gradient-to-r from-[#A67938] to-[#C59B5F] text-white shadow-xs'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      <Icon name="camera" className="w-4 h-4" />
+                      <span>Khách Thuê Máy</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBookingType('shoot')}
+                      className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                        bookingType === 'shoot'
+                          ? 'bg-[#1E293B] text-[#F5D799] shadow-xs'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      <Icon name="aperture" className="w-4 h-4" />
+                      <span>Chụp Cho Khách</span>
+                    </button>
+                  </div>
+
+                  {/* Tên khách & SĐT */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#334155] mb-1">
+                        Tên khách hàng <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="VD: Nguyễn Minh Anh"
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-[#C59B5F] outline-none text-sm font-semibold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#334155] mb-1">
+                        Số điện thoại / Zalo <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        placeholder="VD: 0908123456"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-[#C59B5F] outline-none text-sm font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  {bookingType === 'shoot' ? (
+                    /* FORM CHỤP CHO KHÁCH */
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-[#334155] mb-1">
+                            Gói chụp / Concept
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="VD: Chụp ngoại cảnh, Áo dài..."
+                            value={shootPackage}
+                            onChange={(e) => setShootPackage(e.target.value)}
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-[#C59B5F] outline-none text-sm font-semibold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-[#334155] mb-1">
+                            Số tiền cần thu (VNĐ)
+                          </label>
+                          <div className="flex items-center gap-2 bg-[#F8FAFC] focus-within:bg-white focus-within:border-[#C59B5F] px-3.5 py-2.5 rounded-xl border border-slate-200">
+                            <Icon name="coins" className="w-4 h-4 text-[#B88B4A]" />
+                            <input
+                              type="number"
+                              min="0"
+                              step="1000"
+                              placeholder="Nhập số tiền cần thu..."
+                              value={collectAmount}
+                              onChange={(e) => setCollectAmount(e.target.value)}
+                              className="w-full bg-transparent font-extrabold text-[#1E293B] text-right placeholder:font-normal placeholder:text-slate-400 outline-none text-sm"
+                            />
+                            <span className="text-xs font-bold text-[#64748B]">đ</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#FAF6EE]/70 p-3 rounded-2xl border border-[#E6D5B8]">
+                        <div>
+                          <label className="block text-xs font-bold text-[#8A6224] mb-1">
+                            Ngày (dd/mm/yyyy) & Giờ 24h <span className="text-rose-500">*</span>
+                          </label>
+                          <DateTime24Input
+                            value={pickupDateTime}
+                            onChange={(val) => setPickupDateTime(val)}
+                            accent
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-[#8A6224] mb-1">
+                            Địa điểm chụp <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="VD: Plaza Quận 1..."
+                            value={address}
+                            onChange={(e) => setAddress(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-[#DFC99B] bg-white outline-none text-xs sm:text-sm font-semibold"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    /* FORM KHÁCH THUÊ MÁY */
+                    <>
+                      <div className="space-y-2">
+                        <label className="block text-xs font-bold text-[#334155]">
+                          Chọn dòng máy thuê <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          {POPULAR_CAMERAS.map((cam) => {
+                            const active = selectedCamera === cam.name;
+                            return (
+                              <button
+                                key={cam.id}
+                                type="button"
+                                onClick={() => setSelectedCamera(cam.name)}
+                                className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-[#1E293B] text-white border-[#1E293B]'
+                                    : 'bg-[#F8FAFC] text-[#475569] border-slate-200'
+                                }`}
+                              >
+                                {cam.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Bỏ đơn giá ngày -> Chỉ để Số tiền cần thu khi giao */}
+                        <div className="flex items-center gap-2 bg-[#F8FAFC] focus-within:bg-white focus-within:border-[#C59B5F] px-3.5 py-2.5 rounded-xl border border-slate-200">
+                          <Icon name="coins" className="w-4 h-4 text-[#B88B4A]" />
+                          <span className="text-xs font-semibold text-[#64748B] shrink-0">
+                            Số tiền cần thu khi giao:
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1000"
+                            placeholder="Nhập số tiền cần thu..."
+                            value={collectAmount}
+                            onChange={(e) => setCollectAmount(e.target.value)}
+                            className="w-full bg-transparent font-extrabold text-[#1E293B] text-right placeholder:font-normal placeholder:text-slate-400 outline-none text-sm"
+                          />
+                          <span className="text-xs font-bold text-[#64748B]">đ</span>
+                        </div>
+                      </div>
+
+                      {/* Ngày giờ giao/nhận (dd/mm/yyyy + 24h) + Số ngày + Dự kiến trả máy */}
+                      <div className="space-y-3 bg-[#FAF6EE]/70 p-3.5 rounded-2xl border border-[#E6D5B8]">
+                        <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div>
+                            <label className="block text-xs font-bold text-[#334155] mb-1">
+                              Ngày & Giờ giao máy (dd/mm/yyyy • 24h) <span className="text-rose-500">*</span>
+                            </label>
+                            <DateTime24Input
+                              value={pickupDateTime}
+                              onChange={handlePickupDateTimeChange}
+                            />
+                          </div>
+
+                          <div className="w-24">
+                            <label className="block text-xs font-bold text-[#334155] mb-1">
+                              Số ngày
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              max="60"
+                              value={days}
+                              onChange={(e) => handleDaysChange(e.target.value)}
+                              className="w-full px-2.5 py-2 rounded-xl border border-[#DFC99B] bg-white outline-none text-xs sm:text-sm font-extrabold text-center"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-[#8A6224] mb-1">
+                            Ngày & Giờ nhận lại máy (tự sửa)
+                          </label>
+                          <DateTime24Input
+                            value={returnDateTime}
+                            onChange={(val) => setReturnDateTime(val)}
+                            accent
+                          />
+                        </div>
+                      </div>
+
+                      {/* Hình thức giao nhận */}
+                      <div className="space-y-2">
+                        <label className="block text-xs font-bold text-[#334155]">
+                          Hình thức giao / nhận máy <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryMethod('pickup')}
+                            className={`p-3 rounded-xl border-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                              deliveryMethod === 'pickup'
+                                ? 'border-[#B88B4A] bg-[#FAF6EE] text-[#1E293B]'
+                                : 'border-slate-200 bg-[#F8FAFC] text-[#334155]'
+                            }`}
+                          >
+                            <Icon name="store" className="w-5 h-5 text-[#9E7538]" />
+                            <div>
+                              <div className="font-bold text-xs sm:text-sm">Lấy tại chỗ (Đến shop)</div>
+                              <div className="text-[11px] text-slate-500">Shop xuống đưa máy cho khách</div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryMethod('delivery')}
+                            className={`p-3 rounded-xl border-2 text-left flex items-center gap-2.5 cursor-pointer ${
+                              deliveryMethod === 'delivery'
+                                ? 'border-[#B88B4A] bg-gradient-to-r from-[#B88B4A] to-[#C59B5F] text-white'
+                                : 'border-slate-200 bg-[#F8FAFC] text-[#334155]'
+                            }`}
+                          >
+                            <Icon name="truck" className="w-5 h-5" />
+                            <div>
+                              <div className="font-bold text-xs sm:text-sm">Giao tận nơi (Đi giao)</div>
+                              <div className={`text-[11px] ${deliveryMethod === 'delivery' ? 'text-amber-50' : 'text-slate-500'}`}>
+                                Đi giao trực tiếp tới địa chỉ khách
+                              </div>
+                            </div>
+                          </button>
+                        </div>
+
+                        {deliveryMethod === 'delivery' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                                Địa chỉ đi giao <span className="text-rose-500">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                placeholder="Số nhà, đường, phường, quận..."
+                                value={address}
+                                onChange={(e) => setAddress(e.target.value)}
+                                className="w-full px-3.5 py-2 rounded-xl border border-[#C59B5F] bg-white outline-none text-xs sm:text-sm"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                                Phí ship (VNĐ)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1000"
+                                placeholder="Phí ship..."
+                                value={shippingFee}
+                                onChange={(e) => setShippingFee(e.target.value)}
+                                className="w-full px-3.5 py-2 rounded-xl border border-[#C59B5F] bg-white outline-none text-xs sm:text-sm font-bold placeholder:font-normal placeholder:text-slate-400"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Trạng thái cọc & Trạng thái lịch */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#334155] mb-1">
+                        Trạng thái cọc / Thanh toán
+                      </label>
+                      <input
+                        type="text"
+                        placeholder={bookingType === 'shoot' ? 'VD: Đã cọc 200k giữ lịch...' : 'VD: Đã cọc 300k + CCCD...'}
+                        value={depositStatus}
+                        onChange={(e) => setDepositStatus(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-[#C59B5F] outline-none text-xs sm:text-sm font-semibold placeholder:font-normal placeholder:text-slate-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#334155] mb-1">
+                        Trạng thái hiện tại
+                      </label>
+                      <select
+                        value={status}
+                        onChange={(e) => setStatus(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-[#C59B5F] outline-none text-xs sm:text-sm font-bold text-[#1E293B]"
+                      >
+                        {bookingType === 'shoot' ? (
+                          <>
+                            <option value="pending">Chờ đến giờ chụp</option>
+                            <option value="completed">Đã chụp xong & trả ảnh</option>
+                            <option value="cancelled">Đã hủy lịch</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="pending">Chờ giao máy</option>
+                            <option value="renting">Đã giao máy (Chờ nhận lại)</option>
+                            <option value="completed">Đã nhận lại máy xong</option>
+                            <option value="cancelled">Đã hủy lịch</option>
+                          </>
+                        )}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#334155] mb-1">
+                      Ghi chú thêm
+                    </label>
+                    <textarea
+                      rows="2"
+                      placeholder="VD: Kèm 2 pin, đầu đọc thẻ iPhone..."
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-[#F8FAFC] focus:bg-white focus:border-[#C59B5F] outline-none text-xs sm:text-sm"
+                    />
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] text-[#64748B] font-medium block">
+                        Tổng tiền cần thu khi giao:
+                      </span>
+                      <span className="text-lg sm:text-xl font-extrabold text-[#8A6224]">
+                        {formatVND(totalCollectWhenDeliver)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsFormModalOpen(false)}
+                        className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-600 bg-slate-100 cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold text-white bg-gradient-to-r from-[#A67938] via-[#C59B5F] to-[#9E7538] shadow-md cursor-pointer"
+                      >
+                        {editingId ? 'Lưu Thay Đổi' : 'Lưu Lịch'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* MODAL HƯỚNG DẪN GHIM IPHONE */}
+          {showPinGuide && (
+            <div
+              onClick={() => setShowPinGuide(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white w-full max-w-md rounded-3xl border border-[#DFC99B] p-5 space-y-3.5 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-extrabold text-[#1E293B]">
+                    Ghim ra màn hình chính iPhone
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowPinGuide(false)}
+                    className="p-1 text-slate-400 cursor-pointer"
+                  >
+                    <Icon name="x" className="w-5 h-5" />
+                  </button>
+                </div>
+                <ol className="text-xs sm:text-sm text-[#475569] space-y-2 list-decimal pl-5">
+                  <li>Mở link web này bằng trình duyệt <strong>Safari</strong> trên iPhone.</li>
+                  <li>Bấm biểu tượng <strong>Chia sẻ (Share)</strong> ở thanh dưới cùng.</li>
+                  <li>Chọn <strong>Thêm vào MH chính (Add to Home Screen)</strong> rồi bấm <strong>Thêm</strong>.</li>
+                </ol>
+              </div>
+            </div>
+          )}
+
+          {/* MODAL ĐỔI MÃ PIN 4 SỐ */}
+          {isChangePinOpen && (
+            <div
+              onClick={() => setIsChangePinOpen(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
+            >
+              <form
+                onSubmit={handleSaveNewPin}
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white w-full max-w-sm rounded-3xl border border-[#DFC99B] p-5 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-extrabold text-[#1E293B]">
+                    Đổi mã PIN bảo mật (4 số)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setIsChangePinOpen(false)}
+                    className="p-1 text-slate-400 cursor-pointer"
+                  >
+                    <Icon name="x" className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#334155] mb-1">
+                      Mã PIN hiện tại (mặc định 1234)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      required
+                      placeholder="••••"
+                      value={oldPinInput}
+                      onChange={(e) => setOldPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] text-center text-lg font-extrabold tracking-[0.5em] outline-none focus:border-[#C59B5F]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#334155] mb-1">
+                      Mã PIN mới (4 chữ số)
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={4}
+                      required
+                      placeholder="••••"
+                      value={newPinInput}
+                      onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] text-center text-lg font-extrabold tracking-[0.5em] outline-none focus:border-[#C59B5F]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsChangePinOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-gradient-to-r from-[#A67938] to-[#C59B5F] cursor-pointer"
+                  >
+                    Lưu mã PIN mới
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
